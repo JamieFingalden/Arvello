@@ -17,15 +17,15 @@ brew install --cask JamieFingalden/arvello/arvello
 
 ## 当前版本
 
-[旧版 Cask](../../Casks/grove.rb) 指向已经发布的 **v0.2.0**，SHA-256 已用实际下载的 DMG 和 Release 校验文件核对：
+[Arvello Cask](../../Casks/arvello.rb) 对应 [v0.3.0](https://github.com/JamieFingalden/Arvello/releases/tag/v0.3.0)。从 Release 下载的 `Arvello-0.3.0-arm64.dmg`、校验文件和 Cask 记录的 SHA-256 一致。
 
 ```text
-52014710134f6c5237dfa143fac2787f6e7217344f8d673b6959b40fad136e83
+2a07593bd80b81cb50582069630e63b61097763b77889f3cabb6eeef513b4f53
 ```
 
-本次待发布版本为 **v0.3.0**。在它的 DMG 成功发布前，不要把 Cask 改成 `0.3.0`，也不要填入本地另一份构建的校验值。
+[旧版 Cask](../../Casks/grove.rb) 保留 Grove v0.2.0。后续更新请等正式 DMG 发布后再回写 Cask，使用对应 Release 附件中的校验值。
 
-## 发布 v0.3.0 并更新 tap
+## 发布并更新 tap（以 v0.3.0 为例）
 
 1. 确认 `Support/Info.plist` 中应用版本为 `0.3.0`、构建号为 `11`。应用版本不带 `v`，Git 标签带 `v`。
 2. 将版本修正、Cask 和 CI 修改提交到发布提交，推送并等待分支 CI 通过。

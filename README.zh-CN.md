@@ -36,9 +36,7 @@ Arvello 是一个原生 macOS 应用，把 git 工作树（worktree）和代码�
 
 ## 快速开始
 
-首个 Arvello 版本发布前，请先从源码构建（见[构建](#构建)）。以下下载和 Homebrew 安装方式从 v0.3.0 起适用。
-
-从 [Releases](https://github.com/JamieFingalden/Arvello/releases) 下载 DMG，或通过项目自有的 Homebrew tap 安装：
+从 [最新正式版](https://github.com/JamieFingalden/Arvello/releases/latest) 下载 DMG，或通过项目自有的 Homebrew tap 安装。
 
 ```sh
 brew tap JamieFingalden/arvello https://github.com/JamieFingalden/Arvello.git
@@ -126,7 +124,7 @@ CI 还会根据 DMG 的实际校验值生成 `arvello.rb`，随 Release 一起�
 
 ## 从 Grove 迁移
 
-Arvello 原名 Grove。首次启动会导入 Grove 的仓库列表、服务器、偏好和草稿，保留原数据。命令行用户可以在设置中安装 `arvello`，原来的 `grove://` 链接仍可使用。首个 Arvello 版本发布前，[Grove v0.2.0](https://github.com/JamieFingalden/Arvello/releases/tag/v0.2.0) 仍可下载，`Casks/grove.rb` 也继续安装该版本。
+Arvello 原名 Grove。首次启动会导入 Grove 的仓库列表、服务器、偏好和草稿，保留原数据。命令行用户可以在设置中安装 `arvello`，原来的 `grove://` 链接仍可使用。旧版 `grove` 仍安装 [Grove v0.2.0](https://github.com/JamieFingalden/Arvello/releases/tag/v0.2.0)。
 
 ## 自查
 

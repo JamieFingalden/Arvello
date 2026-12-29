@@ -36,9 +36,7 @@ Follow a review from checkout to merge, then return to your unfinished work. The
 
 ## Getting Started
 
-Until the first Arvello release is published, build from source (see [Build](#build)); the download and Homebrew commands below apply from v0.3.0.
-
-Download a DMG from [Releases](https://github.com/JamieFingalden/Arvello/releases), or install through the project's Homebrew tap:
+Download the [latest release](https://github.com/JamieFingalden/Arvello/releases/latest) or install through the project's Homebrew tap:
 
 ```sh
 brew tap JamieFingalden/arvello https://github.com/JamieFingalden/Arvello.git
@@ -127,7 +125,7 @@ CI also generates an `arvello.rb` release asset using the DMG's actual checksum.
 
 ## Moving from Grove
 
-Arvello was previously called Grove. On first launch, Arvello imports Grove's repositories, servers, preferences and drafts, leaving the originals in place. Install the `arvello` command in Settings; existing `grove://` links still work. Until the first Arvello release, [Grove v0.2.0](https://github.com/JamieFingalden/Arvello/releases/tag/v0.2.0) remains available, and `Casks/grove.rb` keeps installing it.
+Arvello was previously called Grove. On first launch, Arvello imports Grove's repositories, servers, preferences and drafts, leaving the originals in place. Install the `arvello` command in Settings. Existing `grove://` links still work. The legacy `grove` cask continues to install [Grove v0.2.0](https://github.com/JamieFingalden/Arvello/releases/tag/v0.2.0).
 
 ## Diagnostics
 
