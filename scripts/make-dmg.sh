@@ -1,6 +1,6 @@
 #!/bin/zsh
 
-# 把 dist/Grove.app 打成 dist/Grove-<版本>.dmg。先跑 scripts/build.sh。
+# 把 dist/Arvello.app 打成 dist/Arvello-<版本>.dmg。先跑 scripts/build.sh。
 #
 # 用 hdiutil 而不是 create-dmg 之类的第三方工具：不多一个依赖，而且我们要的
 # 只是「一个能拖进 Applications 的压缩只读镜像」，没有背景图和图标排版的需求。
@@ -9,9 +9,9 @@ set -euo pipefail
 
 SCRIPT_DIR="${0:A:h}"
 PROJECT_DIR="${SCRIPT_DIR:h}"
-APP_DIR="${PROJECT_DIR}/dist/Grove.app"
+APP_DIR="${PROJECT_DIR}/dist/Arvello.app"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${PROJECT_DIR}/Support/Info.plist")"
-DMG_PATH="${PROJECT_DIR}/dist/Grove-${VERSION}.dmg"
+DMG_PATH="${PROJECT_DIR}/dist/Arvello-${VERSION}.dmg"
 
 if [[ ! -d "${APP_DIR}" ]]; then
     echo "找不到 ${APP_DIR}，先运行 zsh scripts/build.sh" >&2
@@ -25,17 +25,17 @@ if [[ -e "${DMG_PATH}" ]]; then
     exit 1
 fi
 
-STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/grove-dmg.XXXXXX")"
+STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/arvello-dmg.XXXXXX")"
 trap 'rm -rf "${STAGING_DIR}"' EXIT
 
 # ditto 保留签名需要的扩展属性和资源分叉；cp -R 在某些卷上会丢。
-ditto "${APP_DIR}" "${STAGING_DIR}/Grove.app"
+ditto "${APP_DIR}" "${STAGING_DIR}/Arvello.app"
 # 指向 /Applications 的链接：打开镜像后直接拖过去就装好了。
 ln -s /Applications "${STAGING_DIR}/Applications"
 
 echo "正在生成 ${DMG_PATH}…"
 hdiutil create \
-    -volname "Grove ${VERSION}" \
+    -volname "Arvello ${VERSION}" \
     -srcfolder "${STAGING_DIR}" \
     -fs HFS+ \
     -format UDZO \

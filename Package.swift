@@ -3,22 +3,22 @@
 import PackageDescription
 
 let package = Package(
-    name: "Grove",
+    name: "Arvello",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "Grove", targets: ["Grove"])
+        .executable(name: "Arvello", targets: ["Arvello"])
     ],
     targets: [
         .executableTarget(
-            name: "Grove",
-            path: "Sources/Grove",
+            name: "Arvello",
+            path: "Sources/Arvello",
             resources: [.process("Resources/PullRequestIcons")]
         ),
         .testTarget(
-            name: "GroveTests",
-            dependencies: ["Grove"]
+            name: "ArvelloTests",
+            dependencies: ["Arvello"]
         )
     ]
 )

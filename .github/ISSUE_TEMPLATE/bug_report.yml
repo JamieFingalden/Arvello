@@ -1,0 +1,34 @@
+name: 缺陷报告
+description: 反馈可复现的问题或异常行为
+title: "[缺陷] "
+body:
+  - type: markdown
+    attributes:
+      value: "若涉及安全漏洞，请按 [安全策略](https://github.com/JamieFingalden/Arvello/security/policy) 私密报告。"
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      placeholder: Arvello 版本、macOS 版本、芯片型号、本地或 SSH 仓库
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 请从打开仓库开始，按顺序列出操作。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期结果和实际结果
+      description: 可附上脱敏后的报错或截图。
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断信息（可选）
+      description: 在仓库目录中执行 `/Applications/Arvello.app/Contents/MacOS/Arvello --doctor`。粘贴前请删除密钥、账号、仓库名、地址和私有路径。
+      render: text

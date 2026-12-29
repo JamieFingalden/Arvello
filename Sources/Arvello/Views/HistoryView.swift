@@ -1,0 +1,1014 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct HistoryView: View {
+    @Bindable var model: WorktreeModel
+    @Binding var sheet: RootView.ActiveSheet?
+    @State private var selectedFileID: String?
+    @State private var isLegendShown = false
+    @State private var isCommitBodyExpanded = false
+    @State private var isLoadingMore = false
+    @State private var pendingHardReset: CommitSummary?
+    @State private var pendingBranchCommit: CommitSummary?
+    @State private var commitSignature: CommitSignature?
+
+    var body: some View {
+        // 跟 ChangesView 同理：HSplitView 不会自己撑满父容器，得显式声明。
+        GeometryReader { geometry in
+            let defaultListWidth = max(280, geometry.size.width * 0.3)
+            HSplitView {
+                commitList
+                    .frame(
+                        minWidth: defaultListWidth,
+                        idealWidth: defaultListWidth,
+                        maxWidth: max(defaultListWidth, geometry.size.width * 0.45),
+                        maxHeight: .infinity
+                    )
+
+                commitDetail
+                    .frame(
+                        minWidth: 380,
+                        idealWidth: max(380, geometry.size.width * 0.7),
+                        maxHeight: .infinity
+                    )
+                    .layoutPriority(1)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: model.selectedCommit) { _, _ in
+            isCommitBodyExpanded = false
+            commitSignature = nil
+        }
+        .task(id: model.selectedCommit) {
+            guard let oid = model.selectedCommit else { return }
+            let signature = try? await model.git.commitSignature(oid: oid, in: model.path)
+            guard !Task.isCancelled, model.selectedCommit == oid else { return }
+            commitSignature = signature
+        }
+        .sheet(item: $pendingBranchCommit) { commit in
+            BranchFromCommitSheet(model: model, commit: commit)
+        }
+        .alert("确定要硬重置吗？", isPresented: Binding(
+            get: { pendingHardReset != nil },
+            set: { if !$0 { pendingHardReset = nil } }
+        ), presenting: pendingHardReset) { commit in
+            Button("取消", role: .cancel) {}
+            Button("丢弃改动并重置", role: .destructive) {
+                Task { await model.reset(to: commit.oid, mode: .hard) }
+            }
+            .disabled(model.activity != nil)
+        } message: { commit in
+            Text("将当前 HEAD 移至 \(commit.shortOID)（\(commit.subject)），并丢弃暂存区和工作区中已跟踪文件的所有未提交改动。此操作无法撤销。")
+        }
+    }
+
+    private var allBranchesToggle: some View {
+        Toggle("包含所有分支", isOn: Binding(
+            get: { model.logQuery.allBranches },
+            set: { enabled in
+                model.logQuery.allBranches = enabled
+                Task { await model.reloadHistory() }
+            }
+        ))
+    }
+
+    private func branchItem(_ name: String?, icon: String = "arrow.triangle.branch") -> some View {
+        let selected = !model.logQuery.allBranches && model.historyBranch == name
+        return Button {
+            Task { await model.selectHistoryBranch(name) }
+        } label: {
+            Label(name ?? String(localized: "当前工作树"), systemImage: selected ? "checkmark" : icon)
+        }
+    }
+
+    /// 筛选栏。参照 IDEA 的 git log：搜索框 + 提交人 + 更多条件。
+    private var filterBar: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+
+                TextField("搜索提交信息", text: $model.logQuery.text)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                    // 每敲一个字符就跑一次 git log 太浪费，等回车再查。
+                    .onSubmit { Task { await model.reloadHistory() } }
+
+                if model.isLoadingHistory {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 7))
+
+            // 搜索独占一行，长分支名只压缩自己的显示，不再挤掉搜索和提交图。
+            HStack(spacing: 6) {
+                Menu {
+                    Button("全部提交人") { Task { await model.clearAuthors() } }
+                    Divider()
+                    // 多选。同一个人在本地和远端用不同名字提交是常态
+                    // （本地 jamie、GitLab 上中文名），只能选一个的话
+                    // 永远看不全自己的提交。
+                    ForEach(model.knownAuthors) { author in
+                        Toggle(isOn: Binding(
+                            get: { model.isAuthorSelected(author) },
+                            set: { _ in Task { await model.toggleAuthor(author) } }
+                        )) {
+                            // 姓名后面带上邮箱：同名不同人、同人不同名都靠它分辨。
+                            Text("\(author.display)  ·  \(author.count)")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Label(model.authorFilterLabel, systemImage: "person")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8))
+                    }
+                    .font(.system(size: 10.5))
+                    .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .frame(minWidth: 0, maxWidth: 100, alignment: .leading)
+                .help(model.authorFilterLabel)
+
+                Menu {
+                    allBranchesToggle
+                    branchItem(nil)
+
+                    if !model.historyBranches.isEmpty {
+                        Divider()
+                        ForEach(model.historyBranches) { branch in
+                            branchItem(branch.name)
+                        }
+                    }
+
+                    if !model.historyRemoteBranches.isEmpty {
+                        Divider()
+                        ForEach(model.historyRemoteBranches) { branch in
+                            branchItem(branch.name, icon: "cloud")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Label(model.historyBranchLabel, systemImage: "arrow.triangle.branch")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8))
+                    }
+                    .font(.system(size: 10.5))
+                    .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .help(model.historyBranchLabel)
+
+                Menu {
+                    allBranchesToggle
+                    Divider()
+                    // 路径筛选放进菜单而不是常驻输入框 —— 它用得远没有
+                    // 搜索和提交人频繁，常驻只会把栏挤窄。
+                    LabeledContent("限定路径") {
+                        TextField("src/app.swift", text: $model.logQuery.path)
+                            .frame(width: 180)
+                            .onSubmit { Task { await model.reloadHistory() } }
+                    }
+                    LabeledContent("搜索代码变更 (-S)") {
+                        TextField("新增或删除的文本", text: $model.logQuery.codeSearch)
+                            .frame(width: 180)
+                            .onSubmit { Task { await model.reloadHistory() } }
+                    }
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .font(.system(size: 11))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+
+                // 标记的含义第一次见谁都猜不出来；悬停提示之外再给个常驻图例入口。
+                Button {
+                    isLegendShown.toggle()
+                } label: {
+                    Image(systemName: "questionmark.circle")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.borderless)
+                .fixedSize()
+                .help("图例：圆点、连线和徽章的含义")
+                .popover(isPresented: $isLegendShown, arrowEdge: .bottom) {
+                    HistoryLegend()
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 7))
+
+            if let summary = model.logQuery.summary {
+                HStack(spacing: 6) {
+                    // 明确告诉用户「你看到的不是全部」——
+                    // 忘了自己开着筛选、然后以为提交丢了，是这类界面最常见的困惑。
+                    Text("已筛选：\(summary)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("清除") {
+                        Task { await model.clearLogQuery() }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 10))
+                }
+            }
+
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(minWidth: 0, maxWidth: .infinity)
+    }
+
+    private var commitList: some View {
+        VStack(spacing: 0) {
+            filterBar
+            if let error = model.historyError {
+                HStack(spacing: 6) {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .lineLimit(2)
+                        .help(error)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("重试") { Task { await model.reloadHistory() } }
+                        .controlSize(.small)
+                        .disabled(model.isLoadingHistory)
+                }
+                .font(ArvelloStyle.caption)
+                .foregroundStyle(.orange)
+                .padding(8)
+                .background(.orange.opacity(0.1))
+            }
+            Divider()
+            commitListBody
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var commitListBody: some View {
+        Group {
+            if model.commits.isEmpty {
+                ContentUnavailableView {
+                    Label(model.logQuery.isActive ? String(localized: "没有匹配的提交") : String(localized: "还没有提交"),
+                          systemImage: model.logQuery.isActive ? "line.3.horizontal.decrease.circle" : "clock")
+                } description: {
+                    Text(model.logQuery.isActive ? String(localized: "换个筛选条件试试。") : String(localized: "这个分支上还没有历史。"))
+                }
+            } else {
+                let graph = model.displayGraph
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(model.commits.enumerated()), id: \.element.oid) { index, commit in
+                            CommitRow(
+                                commit: commit,
+                                graphRow: graph.rows.indices.contains(index) ? graph.rows[index] : nil,
+                                laneCount: graph.laneCount,
+                                isSelected: model.selectedCommit == commit.oid,
+                                onSelect: {
+                                    model.selectedCommit = commit.oid
+                                    model.focusGraph(on: commit.oid)
+                                }
+                            )
+                            .contextMenu { commitActions(for: commit) }
+                        }
+                        if model.canLoadMoreHistory || isLoadingMore {
+                            Button {
+                                isLoadingMore = true
+                                Task {
+                                    _ = await model.loadMoreHistory()
+                                    isLoadingMore = false
+                                }
+                            } label: {
+                                HStack(spacing: ArvelloStyle.Space.compact) {
+                                    if isLoadingMore { ProgressView().controlSize(.mini) }
+                                    Text("加载更多提交")
+                                }
+                            }
+                            .controlSize(.small)
+                            .disabled(isLoadingMore)
+                            .padding(.vertical, ArvelloStyle.Space.sm)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func commitActions(for commit: CommitSummary) -> some View {
+        Button("复制完整 SHA") { SystemActions.copyToPasteboard(commit.oid) }
+        Button("复制短 SHA") { SystemActions.copyToPasteboard(commit.shortOID) }
+        Button("复制标题") { SystemActions.copyToPasteboard(commit.subject) }
+        Button("导出 .patch…") { Task { await exportPatch(for: commit) } }
+        Divider()
+        Group {
+            Button("拣选到此分支（Cherry-pick）") {
+                Task { await model.cherryPick(revision: commit.oid) }
+            }
+            Button("回退此提交（Revert）") {
+                Task { await model.revertCommit(revision: commit.oid) }
+            }
+            Menu("重置到此提交") {
+                Button("Soft（保留改动至暂存区）") {
+                    Task { await model.reset(to: commit.oid, mode: .soft) }
+                }
+                Button("Mixed（保留改动至工作区）") {
+                    Task { await model.reset(to: commit.oid, mode: .mixed) }
+                }
+                Button("Hard（丢弃所有改动）…") { pendingHardReset = commit }
+            }
+            Button("从此提交新建分支…") { pendingBranchCommit = commit }
+        }
+        .disabled(model.activity != nil)
+        Divider()
+        Button {
+            sheet = .newTag(model, commit)
+        } label: {
+            Label("创建标签…", systemImage: "tag")
+        }
+        tagActions(for: commit)
+    }
+
+    private func exportPatch(for commit: CommitSummary) async {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(commit.shortOID).patch"
+        panel.allowedContentTypes = [UTType(filenameExtension: "patch") ?? .plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let patch = try await model.exportPatch(forCommit: commit.oid)
+            try Data(patch.utf8).write(to: url, options: .atomic)
+        } catch {
+            model.app?.report(title: String(localized: "导出补丁失败"), error: error,
+                              repository: model.repository, context: model.failureContext)
+        }
+    }
+
+    @ViewBuilder
+    private var commitDetail: some View {
+        if let oid = model.selectedCommit {
+            VStack(spacing: 0) {
+                if let commit = model.commits.first(where: { $0.oid == oid }) {
+                    CommitHeader(commit: commit, isBodyExpanded: $isCommitBodyExpanded, signature: commitSignature) {
+                        sheet = .newTag(model, commit)
+                    }
+                    Divider()
+                }
+
+                if let diff = model.commitDiff {
+                    if diff.isEmpty {
+                        ContentUnavailableView {
+                            Label("没有文件改动", systemImage: "equal.circle")
+                        } description: {
+                            Text("这可能是一个空提交或合并提交。")
+                        }
+                    } else {
+                        commitFilesAndDiff(diff, commitOID: oid)
+                    }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ContentUnavailableView {
+                Label("选择一个提交", systemImage: "clock.arrow.circlepath")
+            } description: {
+                Text("从左侧挑一个提交查看它改了什么。")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// 一个提交可能改几十个文件。先选文件、再看该文件的 diff，避免所有内容
+    /// 首尾相接挤成一张长页，也让用户随时知道当前代码属于哪个文件。
+    private func commitFilesAndDiff(_ files: [FileDiff], commitOID: String?) -> some View {
+        GeometryReader { geometry in
+            let defaultFileListWidth = max(180, geometry.size.width * 0.3)
+            HSplitView {
+                VStack(spacing: 0) {
+                    HStack(spacing: 6) {
+                        Text("改动文件")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("\(files.count)")
+                            .font(.system(size: 10, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.tertiary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+
+                    Divider()
+
+                    List(files, selection: $selectedFileID) { file in
+                        DiffFileRow(file: file)
+                            .tag(file.id)
+                            .contextMenu {
+                                Button("查看此文件历史") {
+                                    model.logQuery.path = file.displayPath
+                                    Task { await model.reloadHistory() }
+                                }
+                                if let commitOID {
+                                    Button("逐行 Blame…") {
+                                        sheet = .blame(model, file.displayPath, commitOID)
+                                    }
+                                }
+                            }
+                    }
+                    .listStyle(.inset)
+                }
+                .frame(
+                    minWidth: defaultFileListWidth,
+                    idealWidth: defaultFileListWidth,
+                    maxWidth: max(defaultFileListWidth, geometry.size.width * 0.45),
+                    maxHeight: .infinity
+                )
+
+                if let file = selectedFile(in: files) {
+                    DiffContentView(files: [file], showsFileHeaders: true)
+                        .frame(
+                            minWidth: 320,
+                            idealWidth: max(320, geometry.size.width * 0.7),
+                            maxHeight: .infinity
+                        )
+                        .layoutPriority(1)
+                }
+            }
+        }
+        .onAppear { selectFirstFileIfNeeded(from: files) }
+        .onChange(of: files.map(\.id)) { _, _ in
+            selectFirstFileIfNeeded(from: files)
+        }
+    }
+
+    private func selectedFile(in files: [FileDiff]) -> FileDiff? {
+        files.first { $0.id == selectedFileID } ?? files.first
+    }
+
+    private func selectFirstFileIfNeeded(from files: [FileDiff]) {
+        guard !files.contains(where: { $0.id == selectedFileID }) else { return }
+        selectedFileID = files.first?.id
+    }
+
+    /// 这个提交上已挂着的标签的快捷操作（推送 / 删除）。`%D` 里的标签就是本地
+    /// `refs/tags`：自己建的在里面，抓取时从远端带回来的也在里面 ——
+    /// 重推一个远端已有的标签只会得到 "Everything up-to-date"，无害。
+    @ViewBuilder
+    private func tagActions(for commit: CommitSummary) -> some View {
+        let tags = commit.refs.filter { $0.kind == .tag }.map(\.name)
+        let remotes = model.repository?.remotes ?? []
+
+        if !tags.isEmpty {
+            Divider()
+            if remotes.count > 1 {
+                // 多远端时不猜目标：内网 GitLab 做主、GitHub 做备份的仓库，
+                // 标签推去哪跟分支一样要用户自己挑。
+                Menu {
+                    ForEach(tags, id: \.self) { tag in
+                        Menu(tag) {
+                            ForEach(remotes) { remote in
+                                Button(remote.name) {
+                                    Task { await model.pushTag(tag, to: remote) }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Label("推送标签到远端", systemImage: "arrow.up.circle")
+                }
+            } else if let remote = remotes.first {
+                Menu {
+                    ForEach(tags, id: \.self) { tag in
+                        Button(tag) { Task { await model.pushTag(tag, to: remote) } }
+                    }
+                } label: {
+                    Label("推送标签到 \(remote.name)", systemImage: "arrow.up.circle")
+                }
+            }
+            Menu {
+                ForEach(tags, id: \.self) { tag in
+                    Button(tag) { Task { await model.deleteTag(tag) } }
+                }
+            } label: {
+                Label("删除本地标签", systemImage: "trash")
+            }
+        }
+    }
+
+}
+
+private struct BranchFromCommitSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let model: WorktreeModel
+    let commit: CommitSummary
+    @State private var branchName = ""
+    @State private var errorMessage: String?
+    @State private var isCreating = false
+
+    var body: some View {
+        let name = branchName.trimmingCharacters(in: .whitespacesAndNewlines)
+        VStack(alignment: .leading, spacing: ArvelloStyle.Space.md) {
+            Text("从提交 \(commit.shortOID) 新建分支")
+                .font(ArvelloStyle.title)
+            TextField("新分支名", text: $branchName)
+                .textFieldStyle(.roundedBorder)
+                .onChange(of: branchName) { _, _ in errorMessage = nil }
+            if let message = name.hasPrefix("-") ? String(localized: "分支名不能以短横线开头。") : errorMessage {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(ArvelloStyle.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                if isCreating { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("取消") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("创建分支") {
+                    isCreating = true
+                    Task { await createBranch(name) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.isEmpty || name.hasPrefix("-") || model.activity != nil)
+            }
+        }
+        .padding(ArvelloStyle.Space.xl)
+        .frame(width: 380)
+        .disabled(isCreating)
+        .interactiveDismissDisabled(isCreating)
+    }
+
+    private func createBranch(_ name: String) async {
+        defer { isCreating = false }
+        errorMessage = nil
+        if await model.git.localBranchExists(name, in: model.path) {
+            errorMessage = String(localized: "本地分支 \(name) 已存在。")
+            return
+        }
+        do {
+            try await model.git.run(["branch", "--no-track", "--", name, commit.oid], in: model.path)
+            await model.refresh()
+            await model.repository?.refresh(loadForgeMetadata: false)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+private struct CommitRow: View {
+    let commit: CommitSummary
+    var graphRow: CommitGraphLayout.Row?
+    var laneCount: Int
+    var isSelected: Bool
+    var onSelect: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            if let graphRow {
+                CommitGraphCell(row: graphRow, laneCount: laneCount)
+            } else {
+                Image(systemName: commit.isMerge ? "arrow.triangle.merge" : "circle.fill")
+                    .font(.system(size: commit.isMerge ? 10 : 5))
+                    .foregroundStyle(commit.isMerge ? Color.purple : Color.secondary)
+                    .frame(width: 14, height: 14)
+                    .padding(.leading, 4)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    if !commit.refs.isEmpty {
+                        RefBadges(refs: commit.refs, onFocus: onSelect)
+                    }
+                    Text(commit.subject)
+                        .font(.system(size: 12))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(commit.body.isEmpty ? commit.subject : "\(commit.subject)\n\n\(commit.body)")
+                }
+
+                HStack(spacing: 6) {
+                    Text(commit.shortOID)
+                        .font(.system(size: 9.5, design: .monospaced))
+                    Text(commit.authorName)
+                        .lineLimit(1)
+                    Text(RelativeDate.format(commit.date))
+                }
+                .font(.system(size: 9.5))
+                .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: CommitGraphCell.rowHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
+        .background(isSelected ? Color.accentColor.opacity(0.14) : .clear)
+    }
+}
+
+// MARK: - 提交图
+
+/// 每行绘制上下半段，放在零间距滚动栈中后可准确衔接为连续图线。
+private struct CommitGraphCell: View {
+    let row: CommitGraphLayout.Row
+    let laneCount: Int
+    @State private var isHovering = false
+
+    static let rowHeight: CGFloat = 36
+
+    private let laneWidth: CGFloat = 14
+    private let dotRadius: CGFloat = 3.5
+
+    nonisolated private static func color(_ index: Int) -> Color {
+        if index < 0 { return .secondary }
+        return switch index % 8 {
+        case 0: .blue
+        case 1: .teal
+        case 2: .purple
+        case 3: .orange
+        case 4: .green
+        case 5: .pink
+        case 6: .indigo
+        default: .mint
+        }
+    }
+
+    var body: some View {
+        let isHovered = isHovering
+        Canvas { context, size in
+            let midY = size.height / 2
+            func x(_ lane: Int) -> CGFloat { CGFloat(lane) * laneWidth + laneWidth / 2 }
+
+            func makePath(_ link: CommitGraphLayout.Link, fromY: CGFloat, toY: CGFloat) -> Path {
+                var path = Path()
+                path.move(to: CGPoint(x: x(link.from), y: fromY))
+                if link.from == link.to {
+                    path.addLine(to: CGPoint(x: x(link.to), y: toY))
+                } else {
+                    let deltaY = toY - fromY
+                    path.addCurve(
+                        to: CGPoint(x: x(link.to), y: toY),
+                        control1: CGPoint(x: x(link.from), y: fromY + deltaY * 0.55),
+                        control2: CGPoint(x: x(link.to), y: fromY + deltaY * 0.45)
+                    )
+                }
+                return path
+            }
+
+            let bgHalo = Color(nsColor: .textBackgroundColor)
+
+            // 1. 底层背衬遮罩（Halo）：斜线经过时打断直穿线，避免交叉处糊成一团
+            for link in row.incoming where link.from != link.to {
+                context.stroke(makePath(link, fromY: 0, toY: midY), with: .color(bgHalo), lineWidth: 3.5)
+            }
+            for link in row.outgoing where link.from != link.to {
+                context.stroke(makePath(link, fromY: midY, toY: size.height), with: .color(bgHalo), lineWidth: 3.5)
+            }
+
+            // 2. 绘制实际连线
+            func strokeLink(_ link: CommitGraphLayout.Link, fromY: CGFloat, toY: CGFloat) {
+                let path = makePath(link, fromY: fromY, toY: toY)
+                let isEmphasized = link.isFocused || isHovered
+                let isDimmed = row.isDimmed && !link.isFocused
+                let baseColor = Self.color(link.color)
+                let strokeColor = baseColor.opacity(isDimmed ? 0.22 : 1.0)
+                let strokeWidth: CGFloat = isEmphasized ? 2.2 : 1.5
+                context.stroke(path, with: .color(strokeColor), lineWidth: strokeWidth)
+            }
+
+            row.incoming.forEach { strokeLink($0, fromY: 0, toY: midY) }
+            row.outgoing.forEach { strokeLink($0, fromY: midY, toY: size.height) }
+
+            // 3. 提交圆点
+            let center = CGPoint(x: x(row.commitLane), y: midY)
+            let radius = row.isMerge ? dotRadius + 1 : dotRadius
+            let dot = Path(ellipseIn: CGRect(
+                x: center.x - radius, y: center.y - radius,
+                width: radius * 2, height: radius * 2
+            ))
+            context.stroke(dot, with: .color(bgHalo), lineWidth: 3)
+
+            let isNodeDimmed = row.isDimmed && !row.isFocused
+            let nodeColor = Self.color(row.color).opacity(isNodeDimmed ? 0.25 : 1.0)
+            context.fill(dot, with: .color(nodeColor))
+
+            if row.isMerge {
+                let inner = radius - 1.6
+                context.fill(
+                    Path(ellipseIn: CGRect(x: center.x - inner, y: center.y - inner,
+                                           width: inner * 2, height: inner * 2)),
+                    with: .color(bgHalo)
+                )
+            }
+        }
+        .frame(
+            width: CGFloat(max(laneCount, 1)) * laneWidth,
+            height: Self.rowHeight
+        )
+        .overlay { hitStrips }
+        .onHover { isHovering = $0 }
+    }
+
+    /// 悬停提示按 lane 拆开：光标指着哪个标记，就只讲那个标记的含义。
+    private var hitStrips: some View {
+        HStack(spacing: 0) {
+            ForEach(0..<max(laneCount, 1), id: \.self) { lane in
+                Color.clear
+                    .frame(width: laneWidth, height: Self.rowHeight)
+                    .help(laneHelp(lane))
+            }
+        }
+    }
+
+    private func laneHelp(_ lane: Int) -> String {
+        // 圆点只画在本行提交自己的 lane 上；悬停到它时讲的是”这个提交在哪条线上”。
+        if lane == row.commitLane {
+            let merge = row.isMerge ? String(localized: "；空心环表示合并提交") : ""
+            let base = switch row.color {
+            case 0: String(localized: "主分支（默认分支）上的提交")
+            case 1: String(localized: "当前检出分支上的提交")
+            default: String(localized: "分支上的提交")
+            }
+            return base + merge
+        }
+        // 否则悬停的是一条连线；线的颜色挂在经过该 lane 的 Link 上。
+        let linkColor = (row.incoming + row.outgoing)
+            .first { $0.from == lane || $0.to == lane }?
+            .color
+        return switch linkColor {
+        case 0: String(localized: "主分支（默认分支）")
+        case 1: String(localized: "当前检出分支")
+        default: String(localized: "分支连线")
+        }
+    }
+}
+
+struct CommitHeader: View {
+    let commit: CommitSummary
+    @Binding var isBodyExpanded: Bool
+    var signature: CommitSignature? = nil
+    var onCreateTag: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: ArvelloStyle.Space.sm) {
+                Text(commit.subject)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .textSelection(.enabled)
+                if let signature, let badge = signatureBadge {
+                    Label(signature.status.label, systemImage: badge.icon)
+                        .font(ArvelloStyle.caption.weight(.medium))
+                        .foregroundStyle(badge.color)
+                        .padding(.horizontal, ArvelloStyle.Space.compact)
+                        .padding(.vertical, 2)
+                        .background(badge.color.opacity(0.12), in: Capsule())
+                        .fixedSize()
+                        .help("签名人：\(signature.signer ?? String(localized: "未知"))\n密钥 ID：\(signature.keyID ?? String(localized: "未知"))")
+                }
+            }
+
+            HStack(spacing: 10) {
+                Label(commit.shortOID, systemImage: "number")
+                    .font(.system(size: 10.5, design: .monospaced))
+                Label(commit.authorName, systemImage: "person")
+                Label(commit.date.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
+                if commit.isMerge {
+                    Label("合并提交", systemImage: "arrow.triangle.merge")
+                        .foregroundStyle(.purple)
+                }
+
+                Spacer(minLength: 8)
+
+                // 右键提交行也能建标签；这里再放一个可见的入口，
+                // 不然功能等于藏在右键菜单里，没人找得到。
+                Button(action: onCreateTag) {
+                    Label("创建标签", systemImage: "tag")
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 10.5))
+                .help("在这个提交上创建标签（也可以右键提交行）")
+            }
+            .font(.system(size: 10.5))
+            .foregroundStyle(.secondary)
+
+            // 提交正文（标题之后的完整信息）。只有标题的提交不占这块地方。
+            if !commit.body.isEmpty {
+                DisclosureGroup("提交说明", isExpanded: $isBodyExpanded) {
+                    CommitBodyScrollView(text: commit.body)
+                        .frame(height: 180)
+                }
+                    .font(.system(size: 11.5))
+                    .padding(.top, 3)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private var signatureBadge: (icon: String, color: Color)? {
+        switch signature?.status {
+        case .good: ("checkmark.seal.fill", .green)
+        case .bad: ("xmark.seal.fill", .red)
+        case .untrusted: ("exclamationmark.shield.fill", .orange)
+        case .unsigned, .unknown, nil: nil
+        }
+    }
+}
+
+private struct CommitBodyScrollView: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = false
+        scrollView.scrollerStyle = .legacy
+        scrollView.drawsBackground = false
+
+        let textView = NSTextView(frame: .zero)
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isRichText = false
+        textView.drawsBackground = false
+        textView.font = .systemFont(ofSize: 11.5)
+        textView.textColor = .secondaryLabelColor
+        textView.textContainerInset = NSSize(width: 0, height: 4)
+        textView.autoresizingMask = [.width]
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        guard let textView = scrollView.documentView as? NSTextView,
+              textView.string != text else { return }
+        textView.string = text
+        textView.scrollToBeginningOfDocument(nil)
+    }
+}
+
+enum RelativeDate {
+    /// 用 `.relative` FormatStyle 而不是 `RelativeDateTimeFormatter`：
+    /// 后者是引用类型、非 Sendable，共享静态实例在 Swift 6 下过不了编译。
+    static func format(_ date: Date) -> String {
+        normalizedForDisplay(date).formatted(.relative(presentation: .numeric, unitsStyle: .narrow))
+    }
+
+    /// 自建 GitLab 和本机可能有几秒时钟偏差，不能因此向用户显示“几秒后”。
+    static func normalizedForDisplay(_ date: Date, now: Date = Date()) -> Date {
+        min(date, now)
+    }
+}
+
+/// 提交上挂着的分支 / 标签。
+private struct RefBadges: View {
+    let refs: [CommitRef]
+    let onFocus: () -> Void
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(refs.prefix(2)) { ref in
+                Button(action: onFocus) {
+                    HStack(spacing: 2) {
+                        Image(systemName: icon(ref.kind))
+                            .font(.system(size: 7, weight: .bold))
+                        Text(ref.name)
+                            .font(.system(size: 9, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .foregroundStyle(tint(ref.kind))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(tint(ref.kind).opacity(0.14), in: RoundedRectangle(cornerRadius: 3.5))
+                }
+                .buttonStyle(.plain)
+                .help(helpText(for: ref))
+            }
+            if refs.count > 2 {
+                Text("+\(refs.count - 2)")
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize()
+                    .help("还有 \(refs.count - 2) 个引用指向此提交")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func icon(_ kind: CommitRef.Kind) -> String {
+        switch kind {
+        case .head: "location.fill"
+        case .localBranch: "arrow.triangle.branch"
+        case .remoteBranch: "cloud"
+        case .tag: "tag.fill"
+        }
+    }
+
+    private func tint(_ kind: CommitRef.Kind) -> Color {
+        switch kind {
+        case .head: .green
+        case .localBranch: .blue
+        case .remoteBranch: .purple
+        case .tag: .orange
+        }
+    }
+
+    /// 徽章上只印了名字；颜色和图标分别指哪类引用，不写出来没人猜得到。
+    private func helpText(for ref: CommitRef) -> String {
+        switch ref.kind {
+        case .head:
+            ref.name == "HEAD"
+                ? String(localized: "HEAD（绿色 · 定位图标）：当前检出的提交，处于分离状态，不在任何分支上")
+                : String(localized: "HEAD（绿色 · 定位图标）：当前检出的分支是 \(ref.name)")
+        case .localBranch:
+            String(localized: "本地分支（蓝色 · 分支图标）：\(ref.name) 的最新提交在这里")
+        case .remoteBranch:
+            String(localized: "远程分支（紫色 · 云朵图标）：\(ref.name) 的最新提交在这里")
+        case .tag:
+            String(localized: "标签（橙色 · 标签图标）：\(ref.name) 打在这个提交上")
+        }
+    }
+}
+
+/// 标记图例。圆点、连线和徽章的颜色含义不在界面上落成文字，用户就永远只能靠猜。
+private struct HistoryLegend: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("历史列表标记含义")
+                .font(.system(size: 12, weight: .semibold))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("左侧提交图")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                dotRow(Color.blue, String(localized: "主分支（默认分支，如 main）"))
+                dotRow(Color.teal, String(localized: "当前检出分支"))
+                dotRow(Color.purple, String(localized: "功能与修复分支（多色轮换标识）"))
+                HStack(spacing: 8) {
+                    Circle().strokeBorder(Color.blue, lineWidth: 2).frame(width: 9, height: 9)
+                    Text("合并提交（有两个及以上父提交）")
+                }
+                .font(.system(size: 11))
+                Text("点击任意提交可高亮其直系祖先与后代血缘，其余分支自动弱化")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("提交上方的徽章")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                badgeRow(CommitRef(name: "main", kind: .head), String(localized: "HEAD 在这里：当前检出的是这个分支"))
+                badgeRow(CommitRef(name: "feature/x", kind: .localBranch), String(localized: "本地分支的最新提交"))
+                badgeRow(CommitRef(name: "origin/main", kind: .remoteBranch), String(localized: "远程分支的最新提交"))
+                badgeRow(CommitRef(name: "v1.0", kind: .tag), String(localized: "标签指向的提交"))
+            }
+        }
+        .padding(14)
+        .frame(width: 340, alignment: .leading)
+    }
+
+    private func dotRow(_ color: Color, _ text: String) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(color).frame(width: 9, height: 9)
+            Text(text)
+        }
+        .font(.system(size: 11))
+    }
+
+    /// 徽章样例直接复用 RefBadges 渲染，图例里看到的就是列表里长的同一个东西。
+    private func badgeRow(_ ref: CommitRef, _ text: String) -> some View {
+        HStack(spacing: 8) {
+            RefBadges(refs: [ref], onFocus: {})
+            Text(text)
+        }
+        .font(.system(size: 11))
+    }
+}

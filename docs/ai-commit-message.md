@@ -2,7 +2,7 @@
 
 这份文档是实现说明，不是需求描述。写清楚**为什么这么设计**，以便实现时遇到没写到的情况能推断出一致的处理方式。
 
-Grove 现有的架构约定见 `README.zh-CN.md` 的「设计取舍」一节：所有外部能力都通过命令行工具接入，Grove 自己不持有任何凭据。这个功能沿用同一条路子 —— 调 `codex` CLI，不碰 API key。
+Arvello 现有的架构约定见 `README.zh-CN.md` 的「设计取舍」一节：所有外部能力都通过命令行工具接入，Arvello 自己不持有任何凭据。这个功能沿用同一条路子 —— 调 `codex` CLI，不碰 API key。
 
 ---
 
@@ -20,7 +20,7 @@ Grove 现有的架构约定见 `README.zh-CN.md` 的「设计取舍」一节：�
 
 ## 2. 隐私边界 —— 这条最重要，先读完再写代码
 
-**`codex exec` 会把提示词发到外部服务。** 而 Grove 的使用场景里包含**公司内网自建 GitLab 上的私有项目**。把内网代码的 diff 发出去，可能直接违反公司规定。
+**`codex exec` 会把提示词发到外部服务。** 而 Arvello 的使用场景里包含**公司内网自建 GitLab 上的私有项目**。把内网代码的 diff 发出去，可能直接违反公司规定。
 
 因此：
 
@@ -35,7 +35,7 @@ Grove 现有的架构约定见 `README.zh-CN.md` 的「设计取舍」一节：�
 
 ## 3. 用户交互
 
-**入口。** `CommitBox`（`Sources/Grove/Views/ChangesView.swift`）里，提交信息输入框右上角一个小按钮，图标 `sparkles`，提示语「用 AI 生成提交信息」。
+**入口。** `CommitBox`（`Sources/Arvello/Views/ChangesView.swift`）里，提交信息输入框右上角一个小按钮，图标 `sparkles`，提示语「用 AI 生成提交信息」。
 
 **状态机。**
 
@@ -57,7 +57,7 @@ Grove 现有的架构约定见 `README.zh-CN.md` 的「设计取舍」一节：�
 
 **这一层必须是纯函数，因为它是唯一需要单元测试的部分。**
 
-放在 `Sources/Grove/AI/CommitPromptBuilder.swift`：
+放在 `Sources/Arvello/AI/CommitPromptBuilder.swift`：
 
 ```swift
 enum CommitPromptBuilder {
@@ -101,7 +101,7 @@ enum CommitPromptBuilder {
 
 ## 5. 调用 codex
 
-放在 `Sources/Grove/AI/CodexCommitGenerator.swift`。参照 `GitLabClient` 的结构（`ToolLocator` 定位、`ProcessRunner` 执行）。
+放在 `Sources/Arvello/AI/CodexCommitGenerator.swift`。参照 `GitLabClient` 的结构（`ToolLocator` 定位、`ProcessRunner` 执行）。
 
 ```
 codex exec
@@ -136,7 +136,7 @@ struct AICommitSettings {
 }
 ```
 
-路径要用 `URL.groveResolved` 归一化。macOS 上 `/tmp` 是 `/private/tmp` 的符号链接，不归一化的话同一个仓库会被当成两个（`URL+Normalization.swift` 里有说明）。
+路径要用 `URL.arvelloResolved` 归一化。macOS 上 `/tmp` 是 `/private/tmp` 的符号链接，不归一化的话同一个仓库会被当成两个（`URL+Normalization.swift` 里有说明）。
 
 开关放在侧边栏仓库标题的「⋯」菜单里，跟「清理已合并分支…」并列。
 
@@ -160,20 +160,20 @@ struct AICommitSettings {
 
 ## 8. 测试要求
 
-沿用现有约定：**纯函数走单元测试，跟外部工具的交互走真实进程测试**（见 `Tests/GroveTests/` 里 `ProcessRunnerTests`、`PartialStagingTests` 的写法）。
+沿用现有约定：**纯函数走单元测试，跟外部工具的交互走真实进程测试**（见 `Tests/ArvelloTests/` 里 `ProcessRunnerTests`、`PartialStagingTests` 的写法）。
 
 必测：
 
 1. `CommitPromptBuilder` —— 小 diff 不截断；超限 diff 会截断**且提示词里出现截断声明**；合并提交被排除在风格样例之外；没有历史提交时不崩。
 2. 输出清洗 —— ``` 围栏、前后空行、CRLF、模型加的开场白，都要能剥干净。**用真实模型输出做样例**，别自己编，编出来的样例测不到真正的脏数据。
 3. 设置存储 —— 路径归一化（`/tmp` 与 `/private/tmp` 视为同一个仓库）；默认值必须是**关闭**。
-4. 一个联网实测，参照 `GitHubLiveTests` 用 `GROVE_LIVE=1` 门控，默认跳过：在临时仓库里真跑一次 `codex exec`，断言拿到了非空结果。
+4. 一个联网实测，参照 `GitHubLiveTests` 用 `ARVELLO_LIVE=1` 门控，默认跳过：在临时仓库里真跑一次 `codex exec`，断言拿到了非空结果。
 
 ---
 
 ## 9. 明确不要做的
 
-- **不要把 API key 存进 Grove。** 认证全部交给 `codex` 自己，跟 `gh`/`glab` 一致。这是这个项目的既定取舍，README 里写明了。
+- **不要把 API key 存进 Arvello。** 认证全部交给 `codex` 自己，跟 `gh`/`glab` 一致。这是这个项目的既定取舍，README 里写明了。
 - **不要默认开启。** 见第 2 节。
 - **不要自动提交、不要自动暂存。**
 - **不要在生成时锁住输入框。** 用户可能想自己先写着。

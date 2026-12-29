@@ -1,15 +1,15 @@
 #!/bin/zsh
-# Grove 3.0.0 本地验收造数与诊断脚本（qa-local）
+# Arvello 本地验收造数与诊断脚本（qa-local）
 #
 # 用途：
 #   1. 在专用测试根目录下创建一套本地 Git 测试数据（中文/空格路径、不同提交人、
 #      含 foo(bar) 字面量的历史、同文件两段相隔修改、未跟踪文件、重命名、确定性二进制、
 #      本地 bare origin 与备用远端、一个真非仓库目录）。
-#   2. 调用本次打包的 Grove.app 执行 --doctor 诊断，把完整输出、退出码和关键行落盘。
+#   2. 调用本次打包的 Arvello.app 执行 --doctor 诊断，把完整输出、退出码和关键行落盘。
 #
 # 边界（务必遵守）：
 #   - 只操作 --test-root 指定的目录；目录已存在则直接报错退出，绝不覆盖或清理。
-#   - 测试根目录必须完全独立于任何既有 Git 仓库（含 Grove 工程自身），
+#   - 测试根目录必须完全独立于任何既有 Git 仓库（含 Arvello 工程自身），
 #     否则「不是仓库」负例会解析到外层仓库——脚本在造数前检查并直接拒绝。
 #   - 三个路径参数都必须是绝对路径，缺参或相对路径直接报错，不做路径拼接收尾。
 #   - 旧一轮的 artifacts（logs/、summary.txt）一律拒绝覆盖，新一轮用新的 --artifacts。
@@ -24,7 +24,7 @@ SCRIPT_DIR="${0:A:h}"
 PROJECT_DIR="${SCRIPT_DIR:h}"
 
 # 默认产物落在本轮目录；三个路径均为绝对路径可配置，供后续新一轮选用新位置。
-APP="${PROJECT_DIR}/dist/Grove.app"
+APP="${PROJECT_DIR}/dist/Arvello.app"
 ARTIFACTS="${PROJECT_DIR}/dist/qa/20261020"
 TEST_ROOT=""
 
@@ -41,7 +41,7 @@ done
 
 # TEST_ROOT 未指定时默认落在 /private/tmp 下的独立时间戳目录：完全在工程与任何仓库之外，
 # 「不是仓库」负例才有效；目录已存在会被下方检查拒绝，绝不覆盖。三个参数统一校验为绝对路径。
-: "${TEST_ROOT:=/private/tmp/grove-qa-local/testroot-$(date +%Y%m%d-%H%M%S)}"
+: "${TEST_ROOT:=/private/tmp/arvello-qa-local/testroot-$(date +%Y%m%d-%H%M%S)}"
 for key in APP ARTIFACTS TEST_ROOT; do
     val="${(P)key}"
     if [[ "$val" != /* ]]; then
@@ -51,7 +51,7 @@ for key in APP ARTIFACTS TEST_ROOT; do
     fi
 done
 
-BIN="${APP}/Contents/MacOS/Grove"
+BIN="${APP}/Contents/MacOS/Arvello"
 LOG_DIR="${ARTIFACTS}/logs"
 
 die() { print -u2 "qa-local：$1"; exit 1; }
@@ -78,7 +78,7 @@ done
 [[ -d "$PROBE" ]] || die "无法确定测试根目录的已存在父目录：$TEST_PARENT"
 ENCLOSING="$(git -C "$PROBE" rev-parse --show-toplevel 2>/dev/null || true)"
 if [[ -n "$ENCLOSING" ]]; then
-    die "测试根目录位于既有仓库 ${ENCLOSING} 内部，拒绝造数：非仓库负例会失效，且违反「只在专用合成仓库做 Git 测试」的边界。请选完全独立位置（例：/private/tmp/grove-qa-glm-20261020）"
+    die "测试根目录位于既有仓库 ${ENCLOSING} 内部，拒绝造数：非仓库负例会失效，且违反「只在专用合成仓库做 Git 测试」的边界。请选完全独立位置（例：/private/tmp/arvello-qa-glm-20261020）"
 fi
 
 mkdir -p "$TEST_ROOT" "$LOG_DIR"
@@ -86,7 +86,7 @@ mkdir -p "$TEST_ROOT" "$LOG_DIR"
 # 测试数据绝对路径。
 ORIGIN="$TEST_ROOT/远端-origin.git"
 BACKUP="$TEST_ROOT/远端-backup.git"
-REPO="$TEST_ROOT/格罗夫 测试仓库"
+REPO="$TEST_ROOT/阿维洛 测试仓库"
 NONREPO="$TEST_ROOT/不是仓库"
 
 print "qa-local：测试根目录 $TEST_ROOT"
@@ -103,7 +103,7 @@ git -C "$REPO" config user.name  "张三"
 git -C "$REPO" config user.email "zhangsan@test.local"
 
 mkdir -p "$REPO/src" "$REPO/assets"
-print "# Grove 验收测试仓库" > "$REPO/README.md"
+print "# Arvello 验收测试仓库" > "$REPO/README.md"
 {
     print "调用 foo(bar) 前先判空，这是历史 diff 的内容锚点。"
     # 填充行用于拉开未暂存两处改动的间距：unified diff 上下文 3 行，
@@ -137,7 +137,7 @@ git -C "$REPO" mv src/app.txt src/main.txt
 git -C "$REPO" commit -m "重命名 app.txt 为 main.txt" >/dev/null
 
 # 提交四（李四）：二进制文件。确定性内容，必含 NUL 字节，不靠随机数碰运气。
-printf 'GROVE-BIN-V1\x00\x01\x02LOGO\x00END' > "$REPO/assets/logo.bin"
+printf 'ARVELLO-BIN-V1\x00\x01\x02LOGO\x00END' > "$REPO/assets/logo.bin"
 git -C "$REPO" add assets/logo.bin
 git -C "$REPO" -c user.name="李四" -c user.email="lisi@test.local" \
     commit -m "添加二进制图标资源" >/dev/null
