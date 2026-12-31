@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-31
+
+### 修复
+
+- 添加或编辑远程服务器时，使用系统 SSH 校验主机指纹。选择或输入 `~/.ssh/config` 中的别名后，账号和端口留空即可沿用配置。
+- 侧栏「远程主机」下始终显示「连接远程服务器」入口，添加第一台后可以继续添加其他服务器，分别查看连接状态。
+
 ## [0.3.0] - 2026-12-29
 
 ### 新增
@@ -46,6 +53,7 @@
 - 重排评审详情页，支持在讨论与代码之间跳转、筛选讨论和处理行内意见。
 - 大型 diff 可分组审查，AI 重审会结合历史讨论。按项目启用后可自动审查新请求。
 
-[Unreleased]: https://github.com/JamieFingalden/Arvello/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/JamieFingalden/Arvello/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/JamieFingalden/Arvello/releases/tag/v0.3.1
 [0.3.0]: https://github.com/JamieFingalden/Arvello/releases/tag/v0.3.0
 [0.2.0]: https://github.com/JamieFingalden/Arvello/releases/tag/v0.2.0

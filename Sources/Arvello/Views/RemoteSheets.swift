@@ -76,7 +76,7 @@ struct RemoteServerSheet: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(server == nil ? String(localized: "连接远程服务器") : String(localized: "编辑服务器"))
                 .font(.system(size: 15, weight: .semibold))
-            Text("认证走你的 SSH 密钥：终端里能免密登录的机器，这里就能连上；需要密码的连接不支持。")
+            Text("可选择或输入 ~/.ssh/config 中的主机别名。账号和端口留空时沿用 SSH 配置。仅支持免密登录。")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         }
@@ -111,7 +111,7 @@ struct RemoteServerSheet: View {
                     TextField("用户名（可选）", text: $user)
                         .textFieldStyle(.roundedBorder)
                         .onChange(of: user) { _, _ in resetTestState() }
-                    TextField("22", text: $port)
+                    TextField("端口", text: $port)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 90)
                         .onChange(of: port) { _, newValue in
@@ -128,7 +128,7 @@ struct RemoteServerSheet: View {
     private var testSection: some View {
         HStack(spacing: 10) {
             Button("测试连接") {
-                Task { await test() }
+                Task { await connect(.test) }
             }
             .disabled(draftServer == nil || isBusy)
 
@@ -178,7 +178,7 @@ struct RemoteServerSheet: View {
             .keyboardShortcut(.cancelAction)
 
             Button(server == nil ? String(localized: "添加") : String(localized: "保存")) {
-                Task { await save() }
+                Task { await connect(.save) }
             }
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
@@ -239,36 +239,37 @@ struct RemoteServerSheet: View {
 
     // MARK: - 动作
 
-    private func ensureHostKeyTrusted(for candidate: RemoteServer, action: PendingHostKeyAction) async -> Bool {
+    private func connect(_ action: PendingHostKeyAction) async {
+        guard !isBusy, let candidate = draftServer else { return }
+        guard let transport = model.remoteTransport(for: candidate) else {
+            testState = .failed(String(localized: "找不到系统 ssh"))
+            return
+        }
+        isSaving = action == .save
+        testState = .testing
+        defer { isSaving = false }
         do {
-            switch try await SSHHostKeyVerifier().verify(
-                host: candidate.host, port: candidate.port ?? 22, checkMismatch: true
-            ) {
-            case .trusted:
-                return true
+            switch try await transport.verifyHostKey() {
+            case .trusted(let version):
+                testState = .passed(version)
+                if action == .save { await commitSave(candidate) }
             case .untrusted(let challenge):
+                testState = .idle
                 hostKeyChallenge = challenge
                 pendingHostKeyAction = action
                 showingHostKeyConfirm = true
-                if action == .test { testState = .idle }
             case .mismatch(let challenge):
                 hostKeyChallenge = challenge
                 showingHostKeyMismatch = true
                 testState = .failed(String(localized: "主机指纹不匹配，已阻止连接"))
             }
         } catch {
-            testState = .failed(String(localized: "校验主机指纹失败：\(error.localizedDescription)"))
+            testState = .failed(error.localizedDescription)
         }
-        return false
     }
 
     private func trustAndContinue() async {
-        guard let challenge = hostKeyChallenge, let action = pendingHostKeyAction,
-              let candidate = draftServer, candidate.host == challenge.host,
-              (candidate.port ?? 22) == challenge.port else {
-            clearHostKeyPrompt()
-            return
-        }
+        guard let challenge = hostKeyChallenge, let action = pendingHostKeyAction else { return }
         clearHostKeyPrompt()
         do {
             try SSHHostKeyVerifier().trust(challenge)
@@ -276,44 +277,8 @@ struct RemoteServerSheet: View {
             testState = .failed(String(localized: "保存主机指纹失败：\(error.localizedDescription)"))
             return
         }
-        switch action {
-        case .test:
-            testState = .testing
-            await performTest(for: candidate, strictHostKey: true)
-        case .save:
-            isSaving = true
-            defer { isSaving = false }
-            await commitSave(candidate)
-        }
-    }
-
-    private func test() async {
-        guard !isBusy, let candidate = draftServer else { return }
-        testState = .testing
-        guard await ensureHostKeyTrusted(for: candidate, action: .test) else { return }
-        await performTest(for: candidate, strictHostKey: true)
-    }
-
-    private func performTest(for candidate: RemoteServer, strictHostKey: Bool) async {
-        // 测试也带着 BatchMode：密钥不可用时立刻失败，错误信息直接给用户。
-        guard let transport = model.remoteTransport(for: candidate) else {
-            testState = .failed(String(localized: "找不到系统 ssh"))
-            return
-        }
-        do {
-            let probeTransport = strictHostKey ? transport.withHostKeyPolicy(.strict) : transport
-            testState = .passed(try await probeTransport.probe())
-        } catch {
-            testState = .failed(error.localizedDescription)
-        }
-    }
-
-    private func save() async {
-        guard !isBusy, let value = draftServer else { return }
-        isSaving = true
-        defer { isSaving = false }
-        guard await ensureHostKeyTrusted(for: value, action: .save) else { return }
-        await commitSave(value)
+        // 指纹按解析后的地址保存，重新握手仍用表单中的别名和显式覆盖项。
+        await connect(action)
     }
 
     private func commitSave(_ value: RemoteServer) async {

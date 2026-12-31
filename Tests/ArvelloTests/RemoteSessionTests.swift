@@ -14,14 +14,18 @@ final class RemoteSessionTests: XCTestCase {
 
         init() throws {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try """
+            try installScript("""
             #!/bin/sh
             test ! -f "$(dirname "$0")/offline" || exit 255
             for argument in "$@"; do script=$argument; done
             export HOME="$(dirname "$0")"
             exec /bin/sh -c "$script"
-            """.write(to: ssh, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ssh.path)
+            """, at: ssh)
+        }
+
+        func installScript(_ script: String, at url: URL) throws {
+            try script.write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
         }
 
         func clean() {
@@ -41,6 +45,96 @@ final class RemoteSessionTests: XCTestCase {
         }
         health.record(.success("git"), now: now)
         XCTAssertEqual(health.failures, 0)
+    }
+
+    func testTrustedAliasUsesConfiguredSSHWithoutScanning() async throws {
+        let box = try Sandbox()
+        defer { box.clean() }
+        try box.installScript("""
+        #!/bin/sh
+        case "$*" in
+            *ControlPath=none*StrictHostKeyChecking=yes*" star "*) echo "git version 2.45" ;;
+            *) exit 1 ;;
+        esac
+        """, at: box.ssh)
+        let transport = SSHTransport(sshExecutable: box.ssh, server: RemoteServer(host: "star"))
+        let outcome = try await transport.verifyHostKey(using: SSHHostKeyVerifier(sshKeyscanURL: box.offline))
+        XCTAssertEqual(outcome, .trusted("git version 2.45"))
+    }
+
+    func testNewAliasScansResolvedHostAndHonorsPortOverride() async throws {
+        let box = try Sandbox()
+        defer { box.clean() }
+        let known = box.folder.appendingPathComponent("known_hosts")
+        let scan = box.folder.appendingPathComponent("scan")
+        let key = box.folder.appendingPathComponent("key")
+        _ = try await ProcessRunner.runChecked(executable: URL(fileURLWithPath: "/usr/bin/ssh-keygen"),
+            arguments: ["-q", "-t", "ed25519", "-N", "", "-f", key.path])
+        try """
+        Host star
+            HostName dev.invalid
+            User developer
+            Port 2222
+            UserKnownHostsFile \(known.path)
+        """.write(to: box.folder.appendingPathComponent("config"), atomically: true, encoding: .utf8)
+        // 仅配置解析调用系统 ssh，握手与扫描均在临时目录模拟。
+        try box.installScript("""
+        #!/bin/sh
+        if [ "$1" = -G ]; then exec /usr/bin/ssh -F "$(dirname "$0")/config" "$@"; fi
+        echo "No ED25519 host key is known for dev.invalid and you have requested strict checking." >&2
+        echo "Host key verification failed." >&2
+        exit 255
+        """, at: box.ssh)
+        try box.installScript("""
+        #!/bin/sh
+        test "$5" = dev.invalid || exit 1
+        printf '[%s]:%s ' "$5" "$4"
+        cat "$(dirname "$0")/key.pub"
+        """, at: scan)
+        let verifier = SSHHostKeyVerifier(knownHostsURL: known, sshKeyscanURL: scan)
+        for server in [RemoteServer(host: "star"), RemoteServer(host: "star", user: "other", port: 2223)] {
+            let transport = SSHTransport(sshExecutable: box.ssh, server: server)
+            guard case .untrusted(let challenge) = try await transport.verifyHostKey(using: verifier) else {
+                return XCTFail("首次连接应要求确认指纹")
+            }
+            XCTAssertEqual(challenge.hostPattern, "[dev.invalid]:\(server.port ?? 2222)")
+            try verifier.trust(challenge)
+            guard case .mismatch(let conflict) = try await transport.verifyHostKey(using: verifier) else {
+                return XCTFail("已有记录且严格握手失败时必须阻止连接")
+            }
+            XCTAssertThrowsError(try verifier.trust(conflict))
+        }
+    }
+
+    func testScanningRespectsProxyAndHostKeySettings() throws {
+        let verifier = SSHHostKeyVerifier()
+        let target = "hostname dev.invalid\nport 2222\n"
+        for setting in ["proxyjump bastion", "proxycommand tunnel", "hostkeyalias other",
+                        "knownhostscommand lookup", "userknownhostsfile /tmp/custom"] {
+            XCTAssertNil(try verifier.directTarget(from: target + setting), setting)
+        }
+        XCTAssertThrowsError(try verifier.directTarget(from: "hostname -bad\nport 22"))
+    }
+
+    func testMultipleServersKeepIndependentConnections() async throws {
+        let box = try Sandbox()
+        defer { box.clean() }
+        let store = RemoteServerStore(defaults: box.defaults)
+        let app = AppModel(navigation: AppNavigationState(defaults: box.defaults), remoteServerStore: store,
+                           remoteProjectStore: RemoteProjectStore(defaults: box.defaults), sshExecutable: box.ssh)
+        let second = RemoteServer(host: "staging.invalid")
+        app.addRemoteServer(box.server)
+        app.addRemoteServer(second)
+        await app.reconnectServers()
+        XCTAssertEqual(Set(store.load()), [box.server, second])
+        for server in [box.server, second] {
+            guard case .ready = app.connections.health[server.id]?.probe else { return XCTFail("两台主机均应可用") }
+        }
+        app.removeRemoteServer(box.server)
+        XCTAssertEqual(store.load(), [second])
+        XCTAssertNil(app.connections.health[box.server.id])
+        XCTAssertNotNil(app.connections.health[second.id])
+        app.removeRemoteServer(second)
     }
 
     func testRestoreOfflineThenRecoverAndForget() async throws {

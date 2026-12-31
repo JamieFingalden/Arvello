@@ -23,29 +23,23 @@ struct SidebarView: View {
             // 服务器的增删改和连接状态留在这里。
             // 保持扁平列表，避免 NSOutlineView 的 Section 折叠断言。
             sidebarSectionHeader(String(localized: "远程主机"), topPadding: ArvelloStyle.Space.md)
-            if model.remoteServers.isEmpty {
-                Button {
-                    sheet = .addRemoteServer
-                } label: {
-                    Label("连接远程服务器…", systemImage: "server.rack")
-                        .font(ArvelloStyle.body)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        // 与工作树行同一缩进（18），不要自成一派。
-                        .padding(.leading, 18)
-                        .frame(minHeight: SidebarMetrics.rowHeight, alignment: .center)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                // 侧栏 List 的行不套 listRowBackground 时，点按会闪系统默认的
-                // 整行高亮 —— 这行不是可选中项，给个透明背景压掉。
-                .listRowBackground(Color.clear)
-            } else {
-                ForEach(model.remoteServers) { server in
-                    RemoteServerRow(server: server, sheet: $sheet)
-                        .listRowBackground(Color.clear)
-                }
+            ForEach(model.remoteServers) { server in
+                RemoteServerRow(server: server, sheet: $sheet)
+                    .listRowBackground(Color.clear)
             }
+            Button {
+                sheet = .addRemoteServer
+            } label: {
+                Label("连接远程服务器…", systemImage: "plus")
+                    .font(ArvelloStyle.body)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 18)
+                    .frame(minHeight: SidebarMetrics.rowHeight, alignment: .center)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowBackground(Color.clear)
         }
         .listStyle(.sidebar)
         .font(ArvelloStyle.body)

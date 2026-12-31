@@ -135,12 +135,6 @@ struct SSHTransport: CommandTransport {
         SSHTransport(sshExecutable: sshExecutable, server: server, hostKeyPolicy: policy)
     }
 
-    func verifyHostKey(
-        using verifier: SSHHostKeyVerifier = .init(), checkMismatch: Bool = false
-    ) async throws -> SSHHostKeyCheckOutcome {
-        try await verifier.verify(host: server.host, port: server.port ?? 22, checkMismatch: checkMismatch)
-    }
-
     var label: String { "ssh \(server.destination)" }
 
     /// ControlMaster 的 socket 目录。`%C` 是 OpenSSH 对
@@ -333,6 +327,25 @@ struct SSHTransport: CommandTransport {
     }
 
     // MARK: - 连接检测
+
+    /// 先让 OpenSSH 按实际配置完成严格握手。只有主机校验被拒时才需要生成确认提示。
+    func verifyHostKey(using verifier: SSHHostKeyVerifier = .init()) async throws -> SSHHostKeyCheckOutcome {
+        try SSHHostKeyVerifier.validate(host: server.host, port: server.port ?? 22)
+        let strict = withHostKeyPolicy(.strict)
+        do {
+            return .trusted(try await strict.probe())
+        } catch let failure as CommandFailure where failure.exitCode == 255 &&
+            failure.output.contains("Host key verification failed") {
+            // ssh-keyscan 不读 SSH 配置。用与握手相同的账号、端口和别名解析最终目标。
+            let config = try await ProcessRunner.runChecked(
+                executable: sshExecutable, arguments: ["-G", "-T"] + strict.baseArguments
+            )
+            guard let target = try verifier.directTarget(from: config.stdout) else {
+                throw RemoteAccessError(String(localized: "请先在终端通过 SSH 核对 \(server.destination) 的主机指纹，再重试。") + "\n" + failure.output)
+            }
+            return try await verifier.challengeAfterRejection(host: target.host, port: target.port, failure: failure)
+        }
+    }
 
     /// 连接与远端 git 可用性检测。成功返回 `git version …` 描述。
     /// 添加/编辑服务器的表单和侧边栏的状态点都用它。

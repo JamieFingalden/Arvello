@@ -46,6 +46,25 @@ final class LayoutRenderHarness: XCTestCase {
         print("已渲染：\(path)")
     }
 
+    func testRenderMultipleServers() async throws {
+        try XCTSkipUnless(shouldRun)
+        let box = try RemoteSessionTests.Sandbox()
+        defer { box.clean() }
+        let app = AppModel(navigation: AppNavigationState(defaults: box.defaults),
+                           remoteServerStore: RemoteServerStore(defaults: box.defaults),
+                           remoteProjectStore: RemoteProjectStore(defaults: box.defaults),
+                           sshExecutable: box.ssh)
+        app.addRemoteServer(RemoteServer(alias: "Ubuntu", host: "star"))
+        app.addRemoteServer(RemoteServer(alias: "Staging", host: "staging.invalid"))
+        await app.reconnectServers()
+        let view = HStack(spacing: 0) {
+            SidebarView(sheet: .constant(nil)).frame(width: 260)
+            Divider()
+            RemoteServerSheet()
+        }.environment(app).environment(\.colorScheme, .light).background(Color.white)
+        try await renderLoaded(view, size: CGSize(width: 781, height: 430), to: "/tmp/arvello-render-multiple-servers.png")
+    }
+
     func testRenderServerHome() async throws {
         try XCTSkipUnless(shouldRun)
         let box = try RemoteSessionTests.Sandbox()

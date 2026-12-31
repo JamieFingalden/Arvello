@@ -29,7 +29,7 @@ struct SSHHostKeyChallenge: Sendable, Equatable, Identifiable {
 }
 
 enum SSHHostKeyCheckOutcome: Sendable, Equatable {
-    case trusted
+    case trusted(String)
     case untrusted(SSHHostKeyChallenge)
     case mismatch(SSHHostKeyChallenge)
 }
@@ -167,13 +167,40 @@ struct SSHHostKeyVerifier: Sendable {
                                    isMismatch: isMismatch, existingFingerprints: existingFingerprints)
     }
 
-    func verify(host: String, port: Int = 22, checkMismatch: Bool = false) async throws -> SSHHostKeyCheckOutcome {
-        let lines = try await knownLines(host: host, port: port)
-        if lines.isEmpty { return .untrusted(try await fetchChallenge(host: host, port: port)) }
-        guard checkMismatch else { return .trusted }
-        let existing = try await fingerprints(for: lines).map(\.fingerprint)
+    /// 仅在直连且信任记录写入默认文件时使用 keyscan，避免绕过跳板或写错主机。
+    func directTarget(from config: String) throws -> (host: String, port: Int)? {
+        var host: String?
+        var port: Int?
+        for line in config.split(whereSeparator: \.isNewline) {
+            let parts = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            guard parts.count == 2 else { continue }
+            let value = String(parts[1])
+            switch parts[0] {
+            case "hostname": host = value
+            case "port": port = Int(value)
+            case "proxyjump", "proxycommand", "hostkeyalias", "knownhostscommand":
+                if value != "none" { return nil }
+            case "userknownhostsfile":
+                guard let first = value.split(separator: " ").first,
+                      (String(first) as NSString).expandingTildeInPath == knownHostsURL.path else { return nil }
+            default: break
+            }
+        }
+        guard let host, let port else { return nil }
+        try Self.validate(host: host, port: port)
+        return (host, port)
+    }
+
+    /// OpenSSH 已拒绝本次握手。有旧记录时只展示差异，不能通过重新扫描覆盖信任决定。
+    func challengeAfterRejection(host: String, port: Int, failure: CommandFailure) async throws -> SSHHostKeyCheckOutcome {
+        let existing = try await knownHostFingerprints(host: host, port: port).map(\.fingerprint)
+        if existing.isEmpty {
+            // 只有 OpenSSH 明确报告新主机时才允许信任，不能覆盖系统级的撤销或冲突。
+            guard failure.output.contains("host key is known for") else { throw failure }
+            return .untrusted(try await fetchChallenge(host: host, port: port))
+        }
         let challenge = try await fetchChallenge(host: host, port: port, isMismatch: true, existingFingerprints: existing)
-        return Set(existing) == Set(challenge.keys.map(\.fingerprint)) ? .trusted : .mismatch(challenge)
+        return .mismatch(challenge)
     }
 
     func trust(_ challenge: SSHHostKeyChallenge) throws {

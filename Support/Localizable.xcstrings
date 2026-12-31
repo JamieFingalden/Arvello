@@ -1533,9 +1533,6 @@
     "⌘↩": {
       "shouldTranslate": false
     },
-    "22": {
-      "shouldTranslate": false
-    },
     "300": {
       "shouldTranslate": false
     },
@@ -6860,6 +6857,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Optional"
+          }
+        }
+      }
+    },
+    "可选择或输入 ~/.ssh/config 中的主机别名。账号和端口留空时沿用 SSH 配置。仅支持免密登录。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose or enter a host alias from ~/.ssh/config. Leave the username and port blank to use your SSH settings. Passwordless login is required."
           }
         }
       }
@@ -14564,16 +14571,6 @@
         }
       }
     },
-    "校验主机指纹失败：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Host fingerprint verification failed: %@"
-          }
-        }
-      }
-    },
     "根据所选提交的已提交改动生成标签说明，不包含未提交内容。": {
       "localizations": {
         "en": {
@@ -17468,6 +17465,16 @@
         }
       }
     },
+    "端口": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Port"
+          }
+        }
+      }
+    },
     "第 %lld 步，共 %lld 步": {
       "localizations": {
         "en": {
@@ -18332,16 +18339,6 @@
         }
       }
     },
-    "认证走你的 SSH 密钥：终端里能免密登录的机器，这里就能连上；需要密码的连接不支持。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use SSH keys for passwordless access as in Terminal. Password prompts aren’t supported."
-          }
-        }
-      }
-    },
     "讨论内容不能为空。": {
       "localizations": {
         "en": {
@@ -18558,6 +18555,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Select a worktree in the sidebar to see its reflog."
+          }
+        }
+      }
+    },
+    "请先在终端通过 SSH 核对 %@ 的主机指纹，再重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify the host fingerprint for %@ using SSH in Terminal, then try again."
           }
         }
       }
