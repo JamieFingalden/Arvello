@@ -17,32 +17,32 @@ brew install --cask JamieFingalden/arvello/arvello
 
 ## 当前版本
 
-[Arvello Cask](../../Casks/arvello.rb) 对应 [v0.3.0](https://github.com/JamieFingalden/Arvello/releases/tag/v0.3.0)。从 Release 下载的 `Arvello-0.3.0-arm64.dmg`、校验文件和 Cask 记录的 SHA-256 一致。
+[Arvello Cask](../../Casks/arvello.rb) 对应 [v0.3.1](https://github.com/JamieFingalden/Arvello/releases/tag/v0.3.1)。从 Release 下载的 `Arvello-0.3.1-arm64.dmg`、校验文件和 Cask 记录的 SHA-256 一致。
 
 ```text
-2a07593bd80b81cb50582069630e63b61097763b77889f3cabb6eeef513b4f53
+3f70ca09f950e10783bd7986298e97a7d38c4d258d85c5d60ce883f0d559034f
 ```
 
 [旧版 Cask](../../Casks/grove.rb) 保留 Grove v0.2.0。后续更新请等正式 DMG 发布后再回写 Cask，使用对应 Release 附件中的校验值。
 
-## 发布并更新 tap（以 v0.3.0 为例）
+## 发布并更新 tap（以 v0.3.1 为例）
 
-1. 确认 `Support/Info.plist` 中应用版本为 `0.3.0`、构建号为 `11`。应用版本不带 `v`，Git 标签带 `v`。
+1. 确认 `Support/Info.plist` 中应用版本为 `0.3.1`、构建号为 `12`。应用版本不带 `v`，Git 标签带 `v`。
 2. 将版本修正、Cask 和 CI 修改提交到发布提交，推送并等待分支 CI 通过。
-3. 将 `v0.3.0` 标签指向该发布提交后推送，等待标签 CI 成功。若某标签已经发布 Release，则使用新版本，不覆盖已有发行包。
+3. 将 `v0.3.1` 标签指向该发布提交后推送，等待标签 CI 成功。若某标签已经发布 Release，则使用新版本，不覆盖已有发行包。
 4. 标签 CI 使用 [Arvello 模板](../../Support/arvello.rb.in) 生成 DMG、`.sha256` 和 `arvello.rb` 三个文件，发布到同一个 GitHub Release。`arvello.rb` 的版本和校验值来自这次构建。
 5. 用发布附件中的 `arvello.rb` 更新仓库里的 `Casks/arvello.rb`，首次发布时新建该文件，保留 `Casks/grove.rb` 对应的旧版安装包。后续核对版本和 SHA-256。可以先下载到独立目录：
 
 ```sh
-mkdir -p dist/tap-0.3.0
-gh release download v0.3.0 --repo JamieFingalden/Arvello --dir dist/tap-0.3.0 --pattern arvello.rb --pattern '*.sha256'
-ruby -c dist/tap-0.3.0/arvello.rb
+mkdir -p dist/tap-0.3.1
+gh release download v0.3.1 --repo JamieFingalden/Arvello --dir dist/tap-0.3.1 --pattern arvello.rb --pattern '*.sha256'
+ruby -c dist/tap-0.3.1/arvello.rb
 ```
 
-确认它指向 `v0.3.0/Arvello-0.3.0-arm64.dmg`、版本与 DMG 校验文件一致后，复制并提交到默认分支：
+确认它指向 `v0.3.1/Arvello-0.3.1-arm64.dmg`、版本与 DMG 校验文件一致后，复制并提交到默认分支：
 
 ```sh
-cp dist/tap-0.3.0/arvello.rb Casks/arvello.rb
+cp dist/tap-0.3.1/arvello.rb Casks/arvello.rb
 ```
 
 6. 从干净的安装环境执行安装、启动和卸载检查，再公布 Homebrew 安装入口和发布文章。已有 Arvello 的电脑可执行升级检查，避免覆盖日常使用中的应用。

@@ -1,6 +1,6 @@
 cask "arvello" do
-  version "0.3.0"
-  sha256 "2a07593bd80b81cb50582069630e63b61097763b77889f3cabb6eeef513b4f53"
+  version "0.3.1"
+  sha256 "3f70ca09f950e10783bd7986298e97a7d38c4d258d85c5d60ce883f0d559034f"
 
   url "https://github.com/JamieFingalden/Arvello/releases/download/v#{version}/Arvello-#{version}-arm64.dmg"
   name "Arvello"
